@@ -475,6 +475,29 @@
         width: 24px;
         background: linear-gradient(90deg, #16a34a, #2563eb);
       }
+      #toast {
+        position: fixed;
+        bottom: 22px;
+        left: 50%;
+        transform: translate(-50%, 30px);
+        opacity: 0;
+        transition: 0.3s;
+        z-index: 9500;
+        max-width: 92vw;
+        padding: 0.8rem 1.2rem;
+        border-radius: 14px;
+        font-weight: 700;
+        font-size: 0.875rem;
+        color: #fff;
+        background: #111827;
+        border: 1px solid rgba(22, 163, 74, 0.55);
+        box-shadow: 0 12px 30px -10px rgba(15, 23, 42, 0.5);
+        pointer-events: none;
+      }
+      #toast.show {
+        opacity: 1;
+        transform: translate(-50%, 0);
+      }
       .svc {
         display: flex;
         flex-direction: column;
@@ -1326,6 +1349,12 @@
           >
             Kartani saqlash
           </button>
+          <p
+            id="cExpErr"
+            style="display: none"
+            class="text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2"
+            role="alert"
+          ></p>
         </form>
         <form id="cmTop" class="space-y-3" style="display: none" novalidate>
           <select
@@ -1502,11 +1531,7 @@
         ✕
       </button>
     </div>
-    <div
-      id="toast"
-      class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-[9500] max-w-[92vw] px-5 py-3 text-sm font-semibold text-white bg-gray-900 rounded-xl shadow-xl"
-      role="status"
-    ></div>
+    <div id="toast" role="status"></div>
 
     <!-- MEHMON OGOHLANTIRISH -->
     <div
@@ -2556,12 +2581,11 @@
         function toast(t) {
           var e = $("toast");
           e.textContent = t;
-          e.className =
-            "fixed bottom-5 left-1/2 -translate-x-1/2 z-[9500] max-w-[92vw] px-5 py-3 text-sm font-semibold text-white bg-gray-900 rounded-xl shadow-xl";
+          e.classList.add("show");
           clearTimeout(tm);
           tm = setTimeout(function () {
-            e.className = "hidden";
-          }, 3500);
+            e.classList.remove("show");
+          }, 2600);
         }
         function showBonus() {
           if (!newBonus) return;
@@ -3269,22 +3293,16 @@
           var mm = +d.slice(0, 2);
           if (mm < 1 || mm > 12)
             return "Oy 01 dan 12 gacha bo'lishi kerak (masalan 09/28).";
-          if (d.length < 4) return "";
-          var yy = 2000 + +d.slice(2, 4),
-            now = new Date(),
-            cy = now.getFullYear(),
-            cmn = now.getMonth() + 1;
-          if (yy < cy || (yy === cy && mm < cmn))
-            return "Karta muddati tugagan. Amal qilish muddatini tekshiring.";
-          if (yy > cy + 10)
-            return (
-              "Yil noto'g'ri: karta muddati ko'pi bilan " +
-              (cy + 10) +
-              "-yilgacha bo'ladi."
-            );
           return "";
         }
+        function showExpErr(t) {
+          var e = $("cExpErr");
+          setTxt(e, t);
+          e.style.display = t ? "block" : "none";
+          $("cExp").style.borderColor = t ? "#dc2626" : "";
+        }
         function resetCm() {
+          showExpErr("");
           $("cNum").value = "";
           $("cName").value = "";
           $("cExp").value = "";
@@ -3313,7 +3331,6 @@
           renderSelects();
           if (cardId) $("tCard").value = cardId;
           resetCm();
-          if (need) $("tAmt").value = String(Math.ceil(need / 1000) * 1000);
           setTab(target === "top" ? "top" : "card");
           cm.style.display = "flex";
           document.body.style.overflow = "hidden";
@@ -3356,7 +3373,7 @@
             return (
               '<button type="button" data-chip="' +
               n +
-              '" class="px-3 py-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg cursor-pointer">' +
+              '" class="px-3 py-2 text-xs font-bold text-gray-800 bg-white border border-gray-200 hover:border-emerald-500 rounded-lg cursor-pointer">' +
               fmt(n).replace(" so'm", "") +
               "</button>"
             );
@@ -3378,6 +3395,7 @@
         $("cExp").addEventListener("input", function () {
           var v = this.value.replace(/\D/g, "").slice(0, 4);
           this.value = v.length > 2 ? v.slice(0, 2) + "/" + v.slice(2) : v;
+          showExpErr("");
         });
         $("tAmt").addEventListener("input", function () {
           this.value = this.value.replace(/\D/g, "").slice(0, 9);
@@ -3432,6 +3450,7 @@
         }
         $("cmAdd").addEventListener("submit", function (e) {
           e.preventDefault();
+          showExpErr("");
           var num = $("cNum").value.replace(/\D/g, ""),
             exp = $("cExp").value,
             b = brand(num),
@@ -3444,7 +3463,10 @@
           var er = expErr(exp);
           if (!er && !/^(0[1-9]|1[0-2])\/\d{2}$/.test(exp))
             er = "Muddatni MM/YY ko'rinishida kiriting (masalan 09/28).";
-          if (er) return msg(er);
+          if (er) {
+            showExpErr(er);
+            return;
+          }
           if (S.cards.length >= MAXC)
             return msg("Ko'pi bilan 10 ta karta biriktirish mumkin.");
           if (
@@ -3484,7 +3506,7 @@
           var ret = afterAddSvc;
           resetCm();
           closeCm();
-          toast(b + " kartasi qo'shildi.");
+          toast("Karta qo'shildi");
           if (ret) openPay(ret);
         });
         $("cmTop").addEventListener("submit", function (e) {
@@ -3493,47 +3515,34 @@
             c = S.cards.filter(function (x) {
               return x.id === $("tCard").value;
             })[0];
-          if (!c) return msg("Avval karta biriktiring.");
-          if (!(amt >= 1000))
-            return msg("Summa kamida 1 000 so'm bo'lishi kerak.");
+          if (!amt || amt < 1000) return msg("Kamida 1 000 so'm kiriting");
+          if (!S.cards.length || !c) {
+            toast("Avval karta qo'shing");
+            setTab("card");
+            return;
+          }
           if (amt > MAXTOP)
             return msg(
               "Bir marta ko'pi bilan 50 000 000 so'm to'ldirish mumkin.",
             );
-          var go = $("tGo");
-          go.disabled = true;
-          go.textContent = "Kartadan yechilmoqda...";
-          setTimeout(function () {
-            var big = amt >= BIG,
-              h = {
-                svc: "",
-                amt: amt,
-                ts: Date.now(),
-                type: "top",
-                status: big ? "wait" : "ok",
-                card: c.last4,
-              };
-            if (big) {
-              h.done = Date.now() + 15000;
-              h.cid = c.id;
-            } else c.bal += amt;
-            S.hist.unshift(h);
-            S.hist = S.hist.slice(0, 60);
-            save();
-            renderCards();
-            stats();
-            hist();
-            SVC.forEach(card);
-            go.disabled = false;
-            go.textContent = "Hisobni to'ldirish";
-            $("tAmt").value = "";
-            closeCm();
-            toast(
-              big
-                ? "Katta summa tekshiruvga yuborildi. Holat: Kutilmoqda."
-                : "Balans " + fmt(amt) + " ga to'ldirildi.",
-            );
-          }, 800);
+          c.bal += amt;
+          S.hist.unshift({
+            svc: "",
+            amt: amt,
+            ts: Date.now(),
+            type: "top",
+            status: "ok",
+            card: c.last4,
+          });
+          S.hist = S.hist.slice(0, 60);
+          save();
+          renderCards();
+          stats();
+          hist();
+          SVC.forEach(card);
+          $("tAmt").value = "";
+          closeCm();
+          toast(fmt(amt) + " balansga qo'shildi");
         });
 
         window.addEventListener("ph-auth", function () {

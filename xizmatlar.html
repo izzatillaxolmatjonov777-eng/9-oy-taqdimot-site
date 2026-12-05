@@ -2050,6 +2050,51 @@
       </div>
     </footer>
 
+    <!-- MEHMON: "Ro'yxatdan o'ting" ogohlantirish oynasi -->
+    <div
+      id="phGuestModal"
+      style="display: none"
+      class="fixed inset-0 z-[10002] items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div id="phGuestBackdrop" class="absolute inset-0 bg-gray-900/50"></div>
+      <div
+        class="relative w-full max-w-[400px] bg-white rounded-3xl border border-emerald-200/60 shadow-2xl p-7 text-center"
+      >
+        <div
+          class="w-14 h-14 mx-auto mb-3 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center text-2xl font-black"
+        >
+          !
+        </div>
+        <h3 class="text-xl font-black text-gray-900">
+          Siz hali ro'yxatdan o'tmagansiz
+        </h3>
+        <p class="text-sm text-gray-600 mt-2">
+          Bu amalni bajarish uchun avval ro'yxatdan o'ting yoki hisobingizga
+          kiring.
+        </p>
+        <div class="flex flex-col gap-3 mt-6">
+          <button
+            type="button"
+            data-open-login
+            style="font-family: inherit"
+            class="w-full text-sm font-semibold leading-none whitespace-nowrap text-white py-3.5 px-4 rounded-xl b1 cursor-pointer hover:opacity-95 transition-opacity"
+          >
+            Ro'yxatdan o'tish / Kirish
+          </button>
+          <button
+            type="button"
+            id="phGuestClose"
+            style="font-family: inherit"
+            class="w-full text-sm font-semibold leading-none whitespace-nowrap text-gray-600 bg-gray-50 hover:bg-gray-100 border border-gray-200 py-3.5 px-4 rounded-xl cursor-pointer transition-colors"
+          >
+            Keyinroq
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- PROFIL: profil oynasi (header'dagi "Profil" bosilganda ochiladi) -->
     <div
       id="phProfileModal"
@@ -2308,6 +2353,9 @@
         var hintEl = $("phHint");
         var toggleBtn = $("phToggleCode");
 
+        // Mehmon oynasi
+        var guestModal = $("phGuestModal");
+
         // Profil oynasi
         var modal = $("phProfileModal");
         var firstEl = $("phFirst");
@@ -2380,6 +2428,14 @@
           renderAvatars();
         }
 
+        // ---------- Mehmon ogohlantirishi ----------
+        function showGuest() {
+          guestModal.style.display = "flex";
+        }
+        function hideGuest() {
+          guestModal.style.display = "none";
+        }
+
         // ---------- Login oynasi ----------
         function updateHint() {
           hintEl.style.display = PHAuth.hasAccount(emailEl.value)
@@ -2403,6 +2459,7 @@
         }
 
         function openLogin() {
+          hideGuest();
           closeDrawer();
           codeEl.value = "";
           codeEl.type = "password";
@@ -2423,6 +2480,7 @@
         function unlock() {
           root.classList.remove("ph-locked");
           root.classList.remove("ph-guest");
+          hideGuest();
           fillUser();
         }
 
@@ -2430,6 +2488,7 @@
         function lock() {
           closeDrawer();
           closeProfile();
+          hideGuest();
           root.classList.remove("ph-locked");
           root.classList.add("ph-guest");
           window.scrollTo(0, 0);
@@ -2464,6 +2523,70 @@
         });
 
         $("phGateClose").addEventListener("click", closeLogin);
+        $("phGuestClose").addEventListener("click", hideGuest);
+        $("phGuestBackdrop").addEventListener("click", hideGuest);
+
+        // ---------- Mehmon biror bosiladigan narsani bossa: ogohlantirish ----------
+        var ALLOW =
+          "#authGate, #phGuestModal, [data-open-login], [data-drawer-show], [data-drawer-hide]";
+        var CLICKABLE =
+          'a, button, input, textarea, select, label, [role="button"]';
+
+        document.addEventListener(
+          "click",
+          function (e) {
+            var t = e.target;
+            if (!t || !t.closest) return;
+            if (PHAuth.isLoggedIn() || t.closest(ALLOW)) return;
+            if (t.closest(CLICKABLE)) {
+              e.preventDefault();
+              e.stopPropagation();
+              showGuest();
+            }
+          },
+          true,
+        );
+
+        document.addEventListener(
+          "focusin",
+          function (e) {
+            var t = e.target;
+            if (PHAuth.isLoggedIn() || !t || !t.closest || t.closest(ALLOW))
+              return;
+            if (t.matches("input, textarea, select")) {
+              t.blur();
+              showGuest();
+            }
+          },
+          true,
+        );
+
+        // Klaviatura (strelkalar) bilan xizmatlarni almashtirishda ham
+        document.addEventListener(
+          "keydown",
+          function (e) {
+            if (PHAuth.isLoggedIn()) return;
+            var t = e.target;
+            if (
+              t &&
+              t.closest &&
+              t.closest("#idx") &&
+              [
+                "ArrowDown",
+                "ArrowUp",
+                "ArrowLeft",
+                "ArrowRight",
+                "Home",
+                "End",
+              ].indexOf(e.key) !== -1
+            ) {
+              e.preventDefault();
+              e.stopPropagation();
+              showGuest();
+            }
+          },
+          true,
+        );
 
         // ---------- Profil ----------
         function clearMessages() {
@@ -2570,6 +2693,10 @@
         $("phProfileBackdrop").addEventListener("click", closeProfile);
 
         document.addEventListener("keydown", function (e) {
+          if (e.key === "Escape" && guestModal.style.display === "flex") {
+            hideGuest();
+            return;
+          }
           if (e.key === "Escape" && root.classList.contains("ph-locked")) {
             closeLogin();
             return;
@@ -3162,6 +3289,7 @@
           "Forma to‘ldirildi. Hozircha sayt serverga yoki Telegram botga ulanmagan, shu sababli ma’lumot yuborilmadi.";
       });
     </script>
+
     <script src="https://cdn.jotfor.ms/agent/embedjs/01a17e2530e870008568395045f834f7cf64/embed.js"></script>
   </body>
 </html>

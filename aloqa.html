@@ -5,6 +5,264 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Pro Hisobchi - Aloqa</title>
 
+    <!-- LOGIN: kirish tizimi va profil ma'lumotlari (eng birinchi skript) -->
+    <script>
+      /* ---------- Profil ma'lumotlari qatlami (PHAuth) ---------- */
+      (function () {
+        var USER_KEY = "ph_user"; // kirgan odam: {email, loginAt}
+        var PROFILES_KEY = "ph_profiles"; // barcha profillar
+        var LAST_KEY = "ph_last_email";
+
+        var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+        var IMG_RE = /^data:image\//;
+
+        // Avatar ranglari (oq harf yaxshi ko'rinadigan to'q ranglar)
+        var PALETTE = [
+          "#c62828",
+          "#ad1457",
+          "#6a1b9a",
+          "#4527a0",
+          "#283593",
+          "#1565c0",
+          "#00695c",
+          "#2e7d32",
+          "#bf360c",
+          "#4e342e",
+          "#37474f",
+          "#00838f",
+          "#8b4513",
+          "#1f2937",
+          "#2563eb",
+          "#16a34a",
+        ];
+
+        // Xotira: localStorage ishlamasa, vaqtincha xotiraga o'tadi
+        var store;
+        try {
+          localStorage.setItem("__ph", "1");
+          localStorage.removeItem("__ph");
+          store = localStorage;
+        } catch (e) {
+          var mem = {};
+          store = {
+            getItem: function (k) {
+              return Object.prototype.hasOwnProperty.call(mem, k)
+                ? mem[k]
+                : null;
+            },
+            setItem: function (k, v) {
+              mem[k] = String(v);
+            },
+            removeItem: function (k) {
+              delete mem[k];
+            },
+          };
+        }
+
+        function read(k, fb) {
+          try {
+            var v = JSON.parse(store.getItem(k));
+            return v === null || v === undefined ? fb : v;
+          } catch (e) {
+            return fb;
+          }
+        }
+        function write(k, v) {
+          try {
+            store.setItem(k, JSON.stringify(v));
+            return true;
+          } catch (e) {
+            return false;
+          }
+        }
+        function nameFromEmail(email) {
+          return String(email || "")
+            .split("@")[0]
+            .replace(/[._-]+/g, " ")
+            .trim()
+            .split(" ")
+            .map(function (w) {
+              return w.charAt(0).toUpperCase() + w.slice(1);
+            })
+            .join(" ");
+        }
+        function randomColor() {
+          return PALETTE[Math.floor(Math.random() * PALETTE.length)];
+        }
+        function splitName(full) {
+          var parts = String(full || "")
+            .trim()
+            .split(/\s+/)
+            .filter(Boolean);
+          return { first: parts[0] || "", last: parts.slice(1).join(" ") };
+        }
+
+        // Profil har doim bir xil shaklga keltiriladi
+        function normalize(raw, email) {
+          if (!raw || typeof raw !== "object") raw = {};
+          var photo = String(raw.photo || "");
+          var p = {
+            email: email,
+            firstName: String(raw.firstName || ""),
+            lastName: String(raw.lastName || ""),
+            phone: String(raw.phone || ""),
+            about: String(raw.about || ""),
+            photo: IMG_RE.test(photo) ? photo : "",
+            color: raw.color || randomColor(),
+            createdAt: raw.createdAt || Date.now(),
+          };
+          if (
+            !p.firstName &&
+            !p.lastName &&
+            raw.name &&
+            raw.name !== nameFromEmail(email)
+          ) {
+            var s = splitName(raw.name);
+            p.firstName = s.first;
+            p.lastName = s.last;
+          }
+          return p;
+        }
+
+        function allProfiles() {
+          var pr = read(PROFILES_KEY, {});
+          return pr && typeof pr === "object" && !Array.isArray(pr) ? pr : {};
+        }
+
+        var Auth = {
+          user: function () {
+            var u = read(USER_KEY, null);
+            return u && typeof u === "object" ? u : null;
+          },
+          isLoggedIn: function () {
+            var u = this.user();
+            return !!(u && u.email);
+          },
+          lastEmail: function () {
+            return read(LAST_KEY, "");
+          },
+          hasAccount: function (email) {
+            email = String(email || "")
+              .trim()
+              .toLowerCase();
+            return !!(email && allProfiles()[email]);
+          },
+          // Kirgan odamning profili. Yo'q bo'lsa shu yerda yaratiladi
+          profile: function () {
+            var u = this.user();
+            if (!u || !u.email) return null;
+            var profiles = allProfiles();
+            var raw = profiles[u.email];
+            var p = normalize(raw, u.email);
+            if (JSON.stringify(raw) !== JSON.stringify(p)) {
+              profiles[u.email] = p;
+              write(PROFILES_KEY, profiles);
+            }
+            return p;
+          },
+          displayName: function (p) {
+            if (!p) return "Foydalanuvchi";
+            var full = (p.firstName + " " + p.lastName).trim();
+            return full || nameFromEmail(p.email) || "Foydalanuvchi";
+          },
+
+          // Email va istalgan kod bilan kirish. Kod saqlanmaydi.
+          login: function (email, code) {
+            email = String(email || "")
+              .trim()
+              .toLowerCase();
+            code = String(code || "").trim();
+            if (!EMAIL_RE.test(email))
+              return { ok: false, error: "Email manzilini to'g'ri kiriting." };
+            if (!code) return { ok: false, error: "Kodni kiriting." };
+            var profiles = allProfiles();
+            profiles[email] = normalize(profiles[email], email);
+            write(LAST_KEY, email);
+            if (
+              !write(PROFILES_KEY, profiles) ||
+              !write(USER_KEY, { email: email, loginAt: Date.now() })
+            ) {
+              return {
+                ok: false,
+                error: "Saqlashda xatolik. Qayta urinib ko'ring.",
+              };
+            }
+            return { ok: true };
+          },
+
+          saveProfile: function (patch) {
+            var u = this.user();
+            if (!u || !u.email) return false;
+            var profiles = allProfiles();
+            var p = normalize(profiles[u.email], u.email);
+            ["firstName", "lastName", "phone", "about", "photo"].forEach(
+              function (k) {
+                if (!Object.prototype.hasOwnProperty.call(patch, k)) return;
+                var v = String(patch[k] || "");
+                if (k === "photo" && v && !IMG_RE.test(v)) return;
+                p[k] = v;
+              },
+            );
+            profiles[u.email] = p;
+            return write(PROFILES_KEY, profiles);
+          },
+
+          // Chiqishda faqat sessiya o'chadi. Profil ma'lumotlari saqlanib qoladi.
+          logout: function () {
+            try {
+              store.removeItem(USER_KEY);
+            } catch (e) {}
+          },
+
+          // Emailni o'zgartirish: profil ma'lumotlari yangi emailga ko'chadi
+          changeEmail: function (newEmail) {
+            var u = this.user();
+            if (!u || !u.email)
+              return { ok: false, error: "Avval hisobga kiring." };
+            newEmail = String(newEmail || "")
+              .trim()
+              .toLowerCase();
+            if (!EMAIL_RE.test(newEmail)) {
+              return { ok: false, error: "Email manzilini to'g'ri kiriting." };
+            }
+            if (newEmail === u.email) {
+              return { ok: false, error: "Bu sizning hozirgi emailingiz." };
+            }
+            var profiles = allProfiles();
+            if (profiles[newEmail]) {
+              return {
+                ok: false,
+                error: "Bu email boshqa akkauntda saqlangan.",
+              };
+            }
+            var p = normalize(
+              profiles[u.email] || { createdAt: u.loginAt },
+              newEmail,
+            );
+            delete profiles[u.email];
+            profiles[newEmail] = p;
+            if (
+              !write(PROFILES_KEY, profiles) ||
+              !write(USER_KEY, { email: newEmail, loginAt: u.loginAt })
+            ) {
+              return {
+                ok: false,
+                error: "Saqlashda xatolik. Qayta urinib ko'ring.",
+              };
+            }
+            write(LAST_KEY, newEmail);
+            return { ok: true };
+          },
+        };
+        window.PHAuth = Auth;
+
+        // Kirmagan bo'lsa "mehmon" rejimi: sayt ko'rinadi, headerda "Kirish" chiqadi
+        if (!Auth.isLoggedIn()) {
+          document.documentElement.classList.add("ph-guest");
+        }
+      })();
+    </script>
+
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <link rel="preconnect" href="https://server.arcgisonline.com" crossorigin />
     <link rel="preconnect" href="https://tile.openstreetmap.org" crossorigin />
@@ -58,6 +316,10 @@
       }
       .gradient-bg {
         background: linear-gradient(135deg, #16a34a, #2563eb);
+      }
+      /* "Kirish", "Saqlash" va boshqa gradient tugmalar foni */
+      .b1 {
+        background: linear-gradient(90deg, #16a34a, #2563eb);
       }
 
       .glass-card {
@@ -339,7 +601,7 @@
         object-fit: cover;
         display: block;
       }
-      /* "Saqlash" tugmasi foni (sahifada .b1 bo'lmasa ham ko'rinadi) */
+      /* "Saqlash" tugmasi foni */
       #phProfileModal .ph-save {
         background: linear-gradient(90deg, #16a34a, #2563eb);
         color: #fff;
@@ -351,12 +613,161 @@
         color: #6b7280;
         border-color: #e5e7eb;
       }
+
+      /* LOGIN: sayt hamisha ko'rinadi, login oynasi faqat "Kirish" bosilganda ochiladi */
+      #authGate {
+        display: none !important;
+      }
+      html.ph-locked #authGate {
+        display: flex !important;
+      }
+      html.ph-locked body {
+        overflow: hidden;
+      }
+      .ph-gate {
+        position: fixed;
+        inset: 0;
+        z-index: 100000;
+        overflow-y: auto;
+        background: #f6fcf8;
+        align-items: center;
+        justify-content: center;
+        padding: 24px 16px;
+      }
+
+      /* Mehmon / kirgan holatga qarab ko'rinadigan elementlar */
+      html.ph-guest #phProfileLink,
+      html.ph-guest #drawerUser {
+        display: none !important;
+      }
+      html:not(.ph-guest) #phSignInBtn,
+      html:not(.ph-guest) #drawerSignIn {
+        display: none !important;
+      }
     </style>
   </head>
 
   <body
     class="font-sans antialiased text-gray-800 flex flex-col justify-between min-w-0"
   >
+    <!-- LOGIN: kirish oynasi (faqat "Kirish" bosilganda ochiladi) -->
+    <div id="authGate" class="ph-gate">
+      <div class="w-full max-w-[440px]">
+        <div
+          class="bg-white/80 backdrop-blur-md border border-emerald-200/60 rounded-3xl p-8 sm:p-10 shadow-xl shadow-emerald-500/5"
+        >
+          <button
+            id="phGateClose"
+            type="button"
+            aria-label="Yopish"
+            class="ml-auto mb-2 block text-sm font-semibold text-gray-500 hover:text-emerald-600 cursor-pointer"
+          >
+            ✕ Orqaga qaytish
+          </button>
+
+          <div class="flex items-center justify-center gap-3 mb-6">
+            <img
+              src="./images/image.png"
+              class="w-12 h-12 rounded-xl shadow-md border border-green-100 object-cover"
+              alt="Pro Hisobchi Logo"
+            />
+            <div class="flex flex-col">
+              <span
+                class="text-[9px] font-extrabold uppercase tracking-widest text-emerald-700 bg-emerald-100 px-1.5 py-[1px] rounded w-fit"
+                >PRO</span
+              >
+              <span class="text-xl font-black tracking-tight gradient-text"
+                >Pro Hisobchi</span
+              >
+            </div>
+          </div>
+
+          <div class="text-center mb-6">
+            <span
+              class="inline-flex items-center gap-2 px-3 py-1 mb-3 text-xs font-semibold text-emerald-800 bg-emerald-100/80 rounded-full border border-emerald-200"
+              >Xavfsiz kirish</span
+            >
+            <h1
+              class="text-2xl sm:text-3xl font-black text-gray-900 tracking-tight"
+            >
+              Hisobingizga <span class="gradient-text">kiring</span>
+            </h1>
+            <p class="text-gray-600 text-sm mt-2">
+              Email manzilingiz va kodni kiriting.
+            </p>
+          </div>
+
+          <form id="phLoginForm" class="space-y-4" novalidate>
+            <div>
+              <label
+                for="phEmail"
+                class="block text-xs font-medium text-gray-700 mb-1"
+                >Email</label
+              >
+              <input
+                id="phEmail"
+                type="email"
+                inputmode="email"
+                autocomplete="email"
+                placeholder="misol@gmail.com"
+                class="w-full px-3 py-2.5 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-colors"
+              />
+            </div>
+
+            <div>
+              <label
+                for="phCode"
+                class="block text-xs font-medium text-gray-700 mb-1"
+                >Kod</label
+              >
+              <div class="relative">
+                <input
+                  id="phCode"
+                  type="password"
+                  autocomplete="off"
+                  placeholder="Istalgan kodni kiriting"
+                  class="w-full pl-3 pr-16 py-2.5 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-colors"
+                />
+                <button
+                  id="phToggleCode"
+                  type="button"
+                  class="absolute inset-y-0 right-0 px-3 text-xs font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer"
+                >
+                  Ko'rsat
+                </button>
+              </div>
+            </div>
+
+            <p
+              id="phHint"
+              style="display: none"
+              class="text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2"
+            >
+              Bu akkaunt saqlangan. Kodni kiritsangiz, profilingiz va
+              ma'lumotlaringiz tiklanadi.
+            </p>
+            <p
+              id="phError"
+              style="display: none"
+              class="text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2"
+              role="alert"
+            ></p>
+
+            <button
+              type="submit"
+              class="w-full font-bold text-[14px] text-white py-3 rounded-[10px] b1 hover:opacity-95 transition-opacity cursor-pointer"
+            >
+              Kirish
+            </button>
+          </form>
+        </div>
+        <p class="text-center text-xs text-gray-500 mt-5">
+          © 2026 Pro Hisobchi. Barcha huquqlar himoyalangan.
+        </p>
+      </div>
+    </div>
+    <!-- /LOGIN -->
+
     <!-- IKONKALAR -->
     <svg width="0" height="0" style="position: absolute" aria-hidden="true">
       <symbol id="i-phone" viewBox="0 0 24 24">
@@ -515,6 +926,7 @@
             data-drawer-target="drawer-navigation"
             data-drawer-show="drawer-navigation"
             aria-controls="drawer-navigation"
+            aria-label="Menyuni ochish"
             class="md:hidden p-2 text-gray-600 hover:text-emerald-600 hover:bg-emerald-50 rounded-xl transition-all cursor-pointer"
           >
             <svg
@@ -605,6 +1017,44 @@
           >
         </li>
       </ul>
+
+      <!-- Mehmon uchun: Kirish -->
+      <button
+        type="button"
+        id="drawerSignIn"
+        data-open-login
+        class="mt-4 w-full p-3 rounded-xl text-sm font-bold text-white b1 cursor-pointer"
+      >
+        Kirish
+      </button>
+
+      <!-- Kirgan foydalanuvchi uchun: email va "Chiqish" -->
+      <div id="drawerUser" class="mt-4 border-t border-gray-100 pt-4">
+        <p class="text-xs text-gray-500 pb-2 truncate">
+          Kirgan:
+          <span data-user-email class="font-semibold text-gray-700"></span>
+        </p>
+        <button
+          type="button"
+          data-logout
+          class="w-full flex items-center justify-center gap-2 p-3 rounded-xl text-sm font-bold text-red-600 bg-red-50 hover:bg-red-100 transition-all cursor-pointer"
+        >
+          <svg
+            class="w-5 h-5"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="2"
+              d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4m0 0 4-4m-4 4h11"
+            />
+          </svg>
+          Chiqish
+        </button>
+      </div>
     </div>
 
     <!-- ASOSIY KONTENT -->
@@ -1200,6 +1650,51 @@
       </div>
     </footer>
 
+    <!-- MEHMON: "Ro'yxatdan o'ting" ogohlantirish oynasi -->
+    <div
+      id="phGuestModal"
+      style="display: none"
+      class="fixed inset-0 z-[10002] items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div id="phGuestBackdrop" class="absolute inset-0 bg-gray-900/50"></div>
+      <div
+        class="relative w-full max-w-[400px] bg-white rounded-3xl border border-emerald-200/60 shadow-2xl p-7 text-center"
+      >
+        <div
+          class="w-14 h-14 mx-auto mb-3 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center text-2xl font-black"
+        >
+          !
+        </div>
+        <h3 class="text-xl font-black text-gray-900">
+          Siz hali ro'yxatdan o'tmagansiz
+        </h3>
+        <p class="text-sm text-gray-600 mt-2">
+          Bu amalni bajarish uchun avval ro'yxatdan o'ting yoki hisobingizga
+          kiring.
+        </p>
+        <div class="flex flex-col gap-3 mt-6">
+          <button
+            type="button"
+            data-open-login
+            style="font-family: inherit"
+            class="w-full text-sm font-semibold leading-none whitespace-nowrap text-white py-3.5 px-4 rounded-xl b1 cursor-pointer hover:opacity-95 transition-opacity"
+          >
+            Ro'yxatdan o'tish / Kirish
+          </button>
+          <button
+            type="button"
+            id="phGuestClose"
+            style="font-family: inherit"
+            class="w-full text-sm font-semibold leading-none whitespace-nowrap text-gray-600 bg-gray-50 hover:bg-gray-100 border border-gray-200 py-3.5 px-4 rounded-xl cursor-pointer transition-colors"
+          >
+            Keyinroq
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- PROFIL: profil oynasi (header'dagi "Profil" bosilganda ochiladi) -->
     <div
       id="phProfileModal"
@@ -1442,245 +1937,30 @@
       </div>
     </div>
 
-    <!-- PROFIL mantiqi -->
+    <!-- LOGIN, MEHMON va PROFIL mantiqi -->
     <script>
-      /* ---------- A) Profil ma'lumotlari qatlami (PHAuth) ---------- */
       (function () {
-        var USER_KEY = "ph_user"; // kirgan odam: {email, loginAt} (loginingiz yozadi)
-        var PROFILES_KEY = "ph_profiles"; // barcha profillar
-        var LAST_KEY = "ph_last_email";
-
-        var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-        var IMG_RE = /^data:image\//;
-
-        // Avatar ranglari (oq harf yaxshi ko'rinadigan to'q ranglar)
-        var PALETTE = [
-          "#c62828",
-          "#ad1457",
-          "#6a1b9a",
-          "#4527a0",
-          "#283593",
-          "#1565c0",
-          "#00695c",
-          "#2e7d32",
-          "#bf360c",
-          "#4e342e",
-          "#37474f",
-          "#00838f",
-          "#8b4513",
-          "#1f2937",
-          "#2563eb",
-          "#16a34a",
-        ];
-
-        // Xotira: localStorage ishlamasa, vaqtincha xotiraga o'tadi
-        var store;
-        try {
-          localStorage.setItem("__ph", "1");
-          localStorage.removeItem("__ph");
-          store = localStorage;
-        } catch (e) {
-          var mem = {};
-          store = {
-            getItem: function (k) {
-              return Object.prototype.hasOwnProperty.call(mem, k)
-                ? mem[k]
-                : null;
-            },
-            setItem: function (k, v) {
-              mem[k] = String(v);
-            },
-            removeItem: function (k) {
-              delete mem[k];
-            },
-          };
-        }
-
-        function read(k, fb) {
-          try {
-            var v = JSON.parse(store.getItem(k));
-            return v === null || v === undefined ? fb : v;
-          } catch (e) {
-            return fb;
-          }
-        }
-        function write(k, v) {
-          try {
-            store.setItem(k, JSON.stringify(v));
-            return true;
-          } catch (e) {
-            return false;
-          }
-        }
-        function nameFromEmail(email) {
-          return String(email || "")
-            .split("@")[0]
-            .replace(/[._-]+/g, " ")
-            .trim()
-            .split(" ")
-            .map(function (w) {
-              return w.charAt(0).toUpperCase() + w.slice(1);
-            })
-            .join(" ");
-        }
-        function randomColor() {
-          return PALETTE[Math.floor(Math.random() * PALETTE.length)];
-        }
-        function splitName(full) {
-          var parts = String(full || "")
-            .trim()
-            .split(/\s+/)
-            .filter(Boolean);
-          return { first: parts[0] || "", last: parts.slice(1).join(" ") };
-        }
-
-        // Profil har doim bir xil shaklga keltiriladi
-        function normalize(raw, email) {
-          if (!raw || typeof raw !== "object") raw = {};
-          var photo = String(raw.photo || "");
-          var p = {
-            email: email,
-            firstName: String(raw.firstName || ""),
-            lastName: String(raw.lastName || ""),
-            phone: String(raw.phone || ""),
-            about: String(raw.about || ""),
-            photo: IMG_RE.test(photo) ? photo : "",
-            color: raw.color || randomColor(),
-            createdAt: raw.createdAt || Date.now(),
-          };
-          if (
-            !p.firstName &&
-            !p.lastName &&
-            raw.name &&
-            raw.name !== nameFromEmail(email)
-          ) {
-            var s = splitName(raw.name);
-            p.firstName = s.first;
-            p.lastName = s.last;
-          }
-          return p;
-        }
-
-        function allProfiles() {
-          var pr = read(PROFILES_KEY, {});
-          return pr && typeof pr === "object" && !Array.isArray(pr) ? pr : {};
-        }
-
-        var Auth = {
-          user: function () {
-            var u = read(USER_KEY, null);
-            return u && typeof u === "object" ? u : null;
-          },
-          isLoggedIn: function () {
-            var u = this.user();
-            return !!(u && u.email);
-          },
-          // Kirgan odamning profili. Yo'q bo'lsa (login yaratmagan bo'lsa) shu yerda yaratiladi
-          profile: function () {
-            var u = this.user();
-            if (!u || !u.email) return null;
-            var profiles = allProfiles();
-            var raw = profiles[u.email];
-            var p = normalize(raw, u.email);
-            if (JSON.stringify(raw) !== JSON.stringify(p)) {
-              profiles[u.email] = p;
-              write(PROFILES_KEY, profiles);
-            }
-            return p;
-          },
-          displayName: function (p) {
-            if (!p) return "Foydalanuvchi";
-            var full = (p.firstName + " " + p.lastName).trim();
-            return full || nameFromEmail(p.email) || "Foydalanuvchi";
-          },
-
-          saveProfile: function (patch) {
-            var u = this.user();
-            if (!u || !u.email) return false;
-            var profiles = allProfiles();
-            var p = normalize(profiles[u.email], u.email);
-            ["firstName", "lastName", "phone", "about", "photo"].forEach(
-              function (k) {
-                if (!Object.prototype.hasOwnProperty.call(patch, k)) return;
-                var v = String(patch[k] || "");
-                if (k === "photo" && v && !IMG_RE.test(v)) return;
-                p[k] = v;
-              },
-            );
-            profiles[u.email] = p;
-            return write(PROFILES_KEY, profiles);
-          },
-
-          // Chiqishda faqat sessiya o'chadi. Profil ma'lumotlari saqlanib qoladi.
-          logout: function () {
-            try {
-              store.removeItem(USER_KEY);
-            } catch (e) {}
-          },
-
-          // Emailni o'zgartirish: profil ma'lumotlari yangi emailga ko'chadi
-          changeEmail: function (newEmail) {
-            var u = this.user();
-            if (!u || !u.email)
-              return { ok: false, error: "Avval hisobga kiring." };
-            newEmail = String(newEmail || "")
-              .trim()
-              .toLowerCase();
-            if (!EMAIL_RE.test(newEmail)) {
-              return { ok: false, error: "Email manzilini to'g'ri kiriting." };
-            }
-            if (newEmail === u.email) {
-              return { ok: false, error: "Bu sizning hozirgi emailingiz." };
-            }
-            var profiles = allProfiles();
-            if (profiles[newEmail]) {
-              return {
-                ok: false,
-                error: "Bu email boshqa akkauntda saqlangan.",
-              };
-            }
-            var p = normalize(
-              profiles[u.email] || { createdAt: u.loginAt },
-              newEmail,
-            );
-            delete profiles[u.email];
-            profiles[newEmail] = p;
-            if (
-              !write(PROFILES_KEY, profiles) ||
-              !write(USER_KEY, { email: newEmail, loginAt: u.loginAt })
-            ) {
-              return {
-                ok: false,
-                error: "Saqlashda xatolik. Qayta urinib ko'ring.",
-              };
-            }
-            write(LAST_KEY, newEmail);
-            return { ok: true };
-          },
-        };
-        window.PHAuth = Auth;
-      })();
-
-      /* ---------- B) Profil oynasi mantiqi ---------- */
-      (function () {
-        // Kirmagan odam shu sahifaga tushsa, login oynasi bor sahifaga o'tkaziladi.
-        // O'tkazish kerak bo'lmasa, "" qilib qo'ying.
-        var LOGIN_PAGE = "./index.html";
-        // true  = kirmagan odam bu sahifani ko'ra olmaydi (login sahifasiga o'tkaziladi)
-        // false = mehmon ham ko'ra oladi, headerda "Kirish" tugmasi chiqadi
-        var REQUIRE_LOGIN = false;
-
-        function goLogin() {
-          if (REQUIRE_LOGIN && LOGIN_PAGE) location.replace(LOGIN_PAGE);
-        }
-
         function boot() {
+          var root = document.documentElement;
           function $(id) {
             return document.getElementById(id);
           }
 
           var modal = $("phProfileModal");
           if (!modal) return;
+
+          // Login oynasi
+          var gateForm = $("phLoginForm");
+          var emailEl = $("phEmail");
+          var codeEl = $("phCode");
+          var errEl = $("phError");
+          var hintEl = $("phHint");
+          var toggleBtn = $("phToggleCode");
+
+          // Mehmon oynasi
+          var guestModal = $("phGuestModal");
+
+          // Profil oynasi
           var firstEl = $("phFirst");
           var lastEl = $("phLast");
           var emailInput = $("phProfEmail");
@@ -1751,17 +2031,137 @@
               .forEach(function (el) {
                 el.textContent = u ? u.email : "";
               });
-            // Mehmon / kirgan holatiga qarab [data-guest-only] va [data-user-only] almashadi
-            var logged = PHAuth.isLoggedIn();
-            document.documentElement.classList.toggle("ph-guest", !logged);
-            var si = document.getElementById("phSignInBtn");
-            var pl = document.getElementById("phProfileLink");
-            if (si) si.style.display = logged ? "none" : "";
-            if (pl) pl.style.display = logged ? "" : "none";
+            // Mehmon / kirgan holatga qarab "Kirish" yoki "Profil" ko'rinadi (CSS orqali)
+            root.classList.toggle("ph-guest", !PHAuth.isLoggedIn());
             renderAvatars();
           }
 
-          // ---------- Xabarlar ----------
+          // ---------- Mehmon ogohlantirishi ----------
+          function showGuest() {
+            guestModal.style.display = "flex";
+          }
+          function hideGuest() {
+            guestModal.style.display = "none";
+          }
+
+          // ---------- Login oynasi ----------
+          function updateHint() {
+            hintEl.style.display = PHAuth.hasAccount(emailEl.value)
+              ? "block"
+              : "none";
+          }
+
+          // Mobil menyu ochiq bo'lsa, yopadi
+          function closeDrawer() {
+            var d = $("drawer-navigation");
+            var b = $("drawerClose");
+            if (d && b && d.classList.contains("open")) b.click();
+          }
+
+          function openLogin() {
+            hideGuest();
+            closeDrawer();
+            codeEl.value = "";
+            codeEl.type = "password";
+            toggleBtn.textContent = "Ko'rsat";
+            emailEl.value = PHAuth.lastEmail();
+            hide(errEl);
+            updateHint();
+            root.classList.add("ph-locked");
+            setTimeout(function () {
+              (emailEl.value ? codeEl : emailEl).focus();
+            }, 0);
+          }
+          function closeLogin() {
+            root.classList.remove("ph-locked");
+          }
+
+          // Kirgandan keyin: mehmon rejimi o'chadi, profil paydo bo'ladi
+          function unlock() {
+            root.classList.remove("ph-locked");
+            root.classList.remove("ph-guest");
+            hideGuest();
+            fillUser();
+          }
+
+          // Chiqishda: sahifada qoladi, yana mehmon rejimi ("Kirish" chiqadi)
+          function lock() {
+            closeDrawer();
+            closeProfile();
+            hideGuest();
+            root.classList.remove("ph-locked");
+            root.classList.add("ph-guest");
+            window.scrollTo(0, 0);
+          }
+
+          emailEl.value = PHAuth.lastEmail();
+          updateHint();
+          emailEl.addEventListener("input", function () {
+            hide(errEl);
+            updateHint();
+          });
+          codeEl.addEventListener("input", function () {
+            hide(errEl);
+          });
+
+          toggleBtn.addEventListener("click", function () {
+            var visible = codeEl.type === "password";
+            codeEl.type = visible ? "text" : "password";
+            toggleBtn.textContent = visible ? "Yashir" : "Ko'rsat";
+          });
+
+          gateForm.addEventListener("submit", function (e) {
+            e.preventDefault();
+            var res = PHAuth.login(emailEl.value, codeEl.value);
+            if (!res.ok) {
+              show(errEl, res.error);
+              (res.error.indexOf("Kod") === 0 ? codeEl : emailEl).focus();
+              return;
+            }
+            codeEl.value = "";
+            unlock();
+          });
+
+          $("phGateClose").addEventListener("click", closeLogin);
+          $("phGuestClose").addEventListener("click", hideGuest);
+          $("phGuestBackdrop").addEventListener("click", hideGuest);
+
+          // ---------- Mehmon biror bosiladigan narsani bossa: ogohlantirish ----------
+          var ALLOW =
+            "#authGate, #phGuestModal, [data-open-login], #drawerOpen, #drawerClose, [data-drawer-show], [data-drawer-hide]";
+          var CLICKABLE =
+            'a, button, input, textarea, select, label, [role="button"]';
+
+          document.addEventListener(
+            "click",
+            function (e) {
+              var t = e.target;
+              if (!t || !t.closest) return;
+              if (PHAuth.isLoggedIn() || t.closest(ALLOW)) return;
+              if (t.closest(CLICKABLE)) {
+                e.preventDefault();
+                e.stopPropagation();
+                showGuest();
+              }
+            },
+            true,
+          );
+
+          document.addEventListener(
+            "focusin",
+            function (e) {
+              var t = e.target;
+              if (PHAuth.isLoggedIn() || !t || !t.closest || t.closest(ALLOW))
+                return;
+              if (t.matches("input, textarea, select")) {
+                t.blur();
+                showGuest();
+              }
+            },
+            true,
+          );
+
+          // ---------- Profil xabarlari ----------
           function clearMessages() {
             hide(savedEl);
             hide(saveErrEl);
@@ -1811,7 +2211,7 @@
 
           function openProfile() {
             if (!PHAuth.isLoggedIn()) {
-              goLogin();
+              openLogin();
               return;
             }
             lastFocus = document.activeElement;
@@ -1834,28 +2234,27 @@
             lastFocus = null;
           }
 
-          // "Profil" havolasi sahifaga o'tmasdan profil oynasini ochadi
+          // ---------- Tugmalar: Kirish, Chiqish, Profil ----------
           document.addEventListener("click", function (e) {
             var t = e.target;
             if (!t || !t.closest) return;
 
-            // "Chiqish" tugmasi (profil oynasida va menyuda)
+            // "Kirish" tugmasi (header, menyu, ogohlantirish oynasi): login oynasini ochadi
+            if (t.closest("[data-open-login]")) {
+              e.preventDefault();
+              openLogin();
+              return;
+            }
+
+            // "Chiqish" tugmasi (profil oynasida va menyuda): sahifada qoladi
             if (t.closest("[data-logout]")) {
               e.preventDefault();
               PHAuth.logout();
-              closeProfile();
-              fillUser();
-              goLogin();
+              lock();
               return;
             }
 
-            // Mehmon uchun "Kirish" tugmasi: login oynasi bor sahifaga o'tadi
-            if (t.closest("[data-open-login]")) {
-              e.preventDefault();
-              if (LOGIN_PAGE) location.href = LOGIN_PAGE;
-              return;
-            }
-
+            // "Profil" havolasi sahifaga o'tmasdan profil oynasini ochadi
             var a = t.closest('a[href$="profil.html"]');
             if (a) {
               e.preventDefault();
@@ -1867,6 +2266,14 @@
           $("phProfileBackdrop").addEventListener("click", closeProfile);
 
           document.addEventListener("keydown", function (e) {
+            if (e.key === "Escape" && guestModal.style.display === "flex") {
+              hideGuest();
+              return;
+            }
+            if (e.key === "Escape" && root.classList.contains("ph-locked")) {
+              closeLogin();
+              return;
+            }
             if (!isOpen()) return;
             if (e.key === "Escape") {
               if (editingEmail) setEmailMode(false);
@@ -2050,14 +2457,12 @@
           // ---------- Boshqa tabda kirilsa/chiqilsa yoki profil o'zgarsa ----------
           window.addEventListener("storage", function (e) {
             if (e.key === "ph_user" || e.key === null) {
-              if (!PHAuth.isLoggedIn()) {
-                closeProfile();
-                fillUser();
-                goLogin();
-                return;
+              if (PHAuth.isLoggedIn()) {
+                unlock();
+                if (isOpen() && !editingEmail) renderProfile();
+              } else {
+                lock();
               }
-              fillUser();
-              if (isOpen() && !editingEmail) renderProfile();
             } else if (e.key === "ph_profiles") {
               renderAvatars();
             }
@@ -2066,13 +2471,12 @@
           // "Orqaga" tugmasi bilan eski sahifa keshdan qaytsa ham tekshiriladi
           window.addEventListener("pageshow", function (e) {
             if (!e.persisted) return;
-            fillUser();
-            if (!PHAuth.isLoggedIn()) goLogin();
+            if (PHAuth.isLoggedIn()) unlock();
+            else lock();
           });
 
           // Sahifa ochilganda kirgan bo'lsa email va avatar to'ldiriladi
           fillUser();
-          if (!PHAuth.isLoggedIn()) goLogin();
 
           window.phRefreshProfile = fillUser;
           window.phOpenProfile = openProfile;
